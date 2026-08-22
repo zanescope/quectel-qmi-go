@@ -407,6 +407,71 @@ func TestWMSRecoveryRebindThenRetrySuccessAndReplay(t *testing.T) {
 	}
 }
 
+func TestCriticalServiceEnsureNotReadyTriggersCoreRecovery(t *testing.T) {
+	tests := []struct {
+		name   string
+		invoke func(*Manager) error
+	}{
+		{
+			name: "DMS",
+			invoke: func(m *Manager) error {
+				m.ensureDMSServiceHook = func() (*qmi.DMSService, error) {
+					return nil, ErrServiceNotReady("DMS")
+				}
+				return m.withDMSRecovery("DMS.Ensure", func(*qmi.DMSService) error { return nil })
+			},
+		},
+		{
+			name: "WMS",
+			invoke: func(m *Manager) error {
+				m.ensureWMSServiceHook = func() (*qmi.WMSService, error) {
+					return nil, ErrServiceNotReady("WMS")
+				}
+				return m.withWMSRecovery("WMS.Ensure", func(*qmi.WMSService) error { return nil })
+			},
+		},
+		{
+			name: "VOICE",
+			invoke: func(m *Manager) error {
+				m.ensureVOICEServiceHook = func() (*qmi.VOICEService, error) {
+					return nil, ErrServiceNotReady("VOICE")
+				}
+				return m.withVOICERecovery("VOICE.Ensure", func(*qmi.VOICEService) error { return nil })
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			m := newRecoveryTestManager()
+			m.coreReady = true
+			m.state = StateDisconnected
+			if err := test.invoke(m); err == nil {
+				t.Fatal("expected ensure failure")
+			}
+			if evt := waitInternalRecoveryEvent(t, m.eventCh, time.Second); evt != eventCoreRecovery {
+				t.Fatalf("expected eventCoreRecovery, got %v", evt)
+			}
+		})
+	}
+}
+
+func TestCriticalServiceEnsureNotReadyRecoversNotReadyCore(t *testing.T) {
+	m := newRecoveryTestManager()
+	m.coreReady = false
+	m.state = StateDisconnected
+	m.ensureDMSServiceHook = func() (*qmi.DMSService, error) {
+		return nil, ErrServiceNotReady("DMS")
+	}
+
+	if err := m.withDMSRecovery("DMS.Ensure", func(*qmi.DMSService) error { return nil }); err == nil {
+		t.Fatal("expected DMS ensure failure")
+	}
+	if evt := waitInternalRecoveryEvent(t, m.eventCh, time.Second); evt != eventCoreRecovery {
+		t.Fatalf("expected eventCoreRecovery for not-ready core, got %v", evt)
+	}
+}
+
 func TestServiceRecoveryRebindFailureTriggersCoreRecovery(t *testing.T) {
 	type tc struct {
 		name               string
@@ -417,7 +482,7 @@ func TestServiceRecoveryRebindFailureTriggersCoreRecovery(t *testing.T) {
 	cases := []tc{
 		{
 			name:               "DMS",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) error {
 				m.ensureDMSServiceHook = func() (*qmi.DMSService, error) { return &qmi.DMSService{}, nil }
 				m.rebindDMSServiceHook = func(reason string) (*qmi.DMSService, error) { return nil, ctlGetClientIDFailure() }
@@ -439,7 +504,7 @@ func TestServiceRecoveryRebindFailureTriggersCoreRecovery(t *testing.T) {
 		},
 		{
 			name:               "WMS",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) error {
 				m.ensureWMSServiceHook = func() (*qmi.WMSService, error) { return &qmi.WMSService{}, nil }
 				m.rebindWMSServiceHook = func(reason string) (*qmi.WMSService, error) { return nil, ctlGetClientIDFailure() }
@@ -450,7 +515,7 @@ func TestServiceRecoveryRebindFailureTriggersCoreRecovery(t *testing.T) {
 		},
 		{
 			name:               "VOICE",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) error {
 				m.ensureVOICEServiceHook = func() (*qmi.VOICEService, error) { return &qmi.VOICEService{}, nil }
 				m.rebindVOICEServiceHook = func(reason string) (*qmi.VOICEService, error) { return nil, ctlGetClientIDFailure() }
@@ -524,7 +589,7 @@ func TestServiceRecoveryRetryFailureTriggersCoreRecovery(t *testing.T) {
 		},
 		{
 			name:               "WMS",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) (int, error) {
 				attempts := 0
 				m.ensureWMSServiceHook = func() (*qmi.WMSService, error) { return &qmi.WMSService{}, nil }
@@ -539,7 +604,7 @@ func TestServiceRecoveryRetryFailureTriggersCoreRecovery(t *testing.T) {
 		},
 		{
 			name:               "VOICE",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) (int, error) {
 				attempts := 0
 				m.ensureVOICEServiceHook = func() (*qmi.VOICEService, error) { return &qmi.VOICEService{}, nil }

@@ -304,7 +304,11 @@ func (m *Manager) triggerCoreRecoveryFromService(service string, op string, phas
 	stopping := m.state == StateStopping
 	m.mu.RUnlock()
 	if !coreReady || stopping {
-		return m.enqueueCoreRecoveryEvent(request)
+		// A missing client makes every service report not-ready while the core is
+		// itself not ready. Service-owned recovery is precisely the path that
+		// must be allowed to rebuild that state; lifecycle guards inside the
+		// enqueue function still reject stopped/stopping generations.
+		return m.enqueueCoreRecoveryEventWithOptions(request, true, true)
 	}
 
 	cooldown := m.uimRecoverCooldown
@@ -400,9 +404,9 @@ func withDMSRecoveryValue[T any](m *Manager, op string, fn func(dms *qmi.DMSServ
 	dms, err := m.ensureDMSService()
 	if err != nil {
 		if m.shouldRecoverDMSError(op, err) {
-			m.logServiceRecovery("DMS", op, "initial", err, "DMS ensure failed (core recovery skipped)")
+			m.logServiceRecovery("DMS", op, "ensure", err, "DMS ensure failed; escalating to core recovery")
+			m.triggerCoreRecoveryFromService("DMS", op, "ensure", err)
 		}
-		m.triggerCoreRecoveryForUnsafeServiceOwner("DMS", op, "ensure", err)
 		return zero, err
 	}
 	owner, ownerErr := captureManagedServiceOwner(m, serviceSlotDMS, dms)
@@ -431,8 +435,8 @@ func withDMSRecoveryValue[T any](m *Manager, op string, fn func(dms *qmi.DMSServ
 		if errors.Is(rebindErr, errServiceOwnerStale) {
 			return result, err
 		}
-		m.logServiceRecovery("DMS", op, "rebind", rebindErr, "DMS service rebind failed (core recovery skipped)")
-		m.triggerCoreRecoveryForUnsafeServiceOwner("DMS", op, "rebind", rebindErr)
+		m.logServiceRecovery("DMS", op, "rebind", rebindErr, "DMS service rebind failed; escalating to core recovery")
+		m.triggerCoreRecoveryFromService("DMS", op, "rebind", rebindErr)
 		return zero, fmt.Errorf("%s: DMS rebind failed: %w (initial=%v)", op, rebindErr, err)
 	}
 	retryOwner, ownerErr := captureManagedServiceOwner(m, serviceSlotDMS, dms)
@@ -715,9 +719,9 @@ func withWMSRecoveryValue[T any](m *Manager, op string, fn func(wms *qmi.WMSServ
 	wms, err := m.ensureWMSService()
 	if err != nil {
 		if m.shouldRecoverWMSError(op, err) {
-			m.logServiceRecovery("WMS", op, "initial", err, "WMS ensure failed (core recovery skipped)")
+			m.logServiceRecovery("WMS", op, "ensure", err, "WMS ensure failed; escalating to core recovery")
+			m.triggerCoreRecoveryFromService("WMS", op, "ensure", err)
 		}
-		m.triggerCoreRecoveryForUnsafeServiceOwner("WMS", op, "ensure", err)
 		return zero, err
 	}
 	owner, ownerErr := captureManagedServiceOwner(m, serviceSlotWMS, wms)
@@ -746,8 +750,8 @@ func withWMSRecoveryValue[T any](m *Manager, op string, fn func(wms *qmi.WMSServ
 		if errors.Is(rebindErr, errServiceOwnerStale) {
 			return result, err
 		}
-		m.logServiceRecovery("WMS", op, "rebind", rebindErr, "WMS service rebind failed (core recovery skipped)")
-		m.triggerCoreRecoveryForUnsafeServiceOwner("WMS", op, "rebind", rebindErr)
+		m.logServiceRecovery("WMS", op, "rebind", rebindErr, "WMS service rebind failed; escalating to core recovery")
+		m.triggerCoreRecoveryFromService("WMS", op, "rebind", rebindErr)
 		return zero, fmt.Errorf("%s: WMS rebind failed: %w (initial=%v)", op, rebindErr, err)
 	}
 	retryOwner, ownerErr := captureManagedServiceOwner(m, serviceSlotWMS, wms)
@@ -765,7 +769,8 @@ func withWMSRecoveryValue[T any](m *Manager, op string, fn func(wms *qmi.WMSServ
 		return retryResult, nil
 	}
 	if m.shouldRecoverWMSErrorForOwner(retryOwner, op, retryErr) {
-		m.logServiceRecovery("WMS", op, "retry", retryErr, "WMS operation still failing after rebind (core recovery skipped)")
+		m.logServiceRecovery("WMS", op, "retry", retryErr, "WMS operation still failing after rebind; escalating to core recovery")
+		m.triggerCoreRecoveryFromService("WMS", op, "retry", retryErr)
 	}
 	return retryResult, retryErr
 }
@@ -877,9 +882,9 @@ func withVOICERecoveryValue[T any](m *Manager, op string, fn func(voice *qmi.VOI
 	voice, err := m.ensureVOICEService()
 	if err != nil {
 		if m.shouldRecoverVOICEError(op, err) {
-			m.logServiceRecovery("VOICE", op, "initial", err, "VOICE ensure failed (core recovery skipped)")
+			m.logServiceRecovery("VOICE", op, "ensure", err, "VOICE ensure failed; escalating to core recovery")
+			m.triggerCoreRecoveryFromService("VOICE", op, "ensure", err)
 		}
-		m.triggerCoreRecoveryForUnsafeServiceOwner("VOICE", op, "ensure", err)
 		return zero, err
 	}
 	owner, ownerErr := captureManagedServiceOwner(m, serviceSlotVOICE, voice)
@@ -908,8 +913,8 @@ func withVOICERecoveryValue[T any](m *Manager, op string, fn func(voice *qmi.VOI
 		if errors.Is(rebindErr, errServiceOwnerStale) {
 			return result, err
 		}
-		m.logServiceRecovery("VOICE", op, "rebind", rebindErr, "VOICE service rebind failed (core recovery skipped)")
-		m.triggerCoreRecoveryForUnsafeServiceOwner("VOICE", op, "rebind", rebindErr)
+		m.logServiceRecovery("VOICE", op, "rebind", rebindErr, "VOICE service rebind failed; escalating to core recovery")
+		m.triggerCoreRecoveryFromService("VOICE", op, "rebind", rebindErr)
 		return zero, fmt.Errorf("%s: VOICE rebind failed: %w (initial=%v)", op, rebindErr, err)
 	}
 	retryOwner, ownerErr := captureManagedServiceOwner(m, serviceSlotVOICE, voice)
@@ -927,7 +932,8 @@ func withVOICERecoveryValue[T any](m *Manager, op string, fn func(voice *qmi.VOI
 		return retryResult, nil
 	}
 	if m.shouldRecoverVOICEErrorForOwner(retryOwner, op, retryErr) {
-		m.logServiceRecovery("VOICE", op, "retry", retryErr, "VOICE operation still failing after rebind (core recovery skipped)")
+		m.logServiceRecovery("VOICE", op, "retry", retryErr, "VOICE operation still failing after rebind; escalating to core recovery")
+		m.triggerCoreRecoveryFromService("VOICE", op, "retry", retryErr)
 	}
 	return retryResult, retryErr
 }
